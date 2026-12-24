@@ -35,7 +35,7 @@ export class Carrier {
 
   private wake: THREE.Mesh;
   private radarDish: THREE.Object3D;
-  private deckLights: THREE.Object3D[];
+  private ols: THREE.Object3D;
 
   constructor(scene: THREE.Scene, position: THREE.Vector3, headingDeg: number, settings: GraphicsSettings) {
     const model = buildCarrierModel(settings);
@@ -43,24 +43,13 @@ export class Carrier {
     this.attachments = model.attachments;
     this.wake = model.wake;
     this.radarDish = model.radarDish;
-    this.deckLights = model.deckLights;
+    this.ols = model.ols;
 
     this.group.position.copy(position);
     this.headingDeg = headingDeg;
     this.group.rotation.y = -THREE.MathUtils.degToRad(headingDeg);
     this.group.updateMatrixWorld(true);
     scene.add(this.group);
-
-    this.applyQuality(settings);
-  }
-
-  applyQuality(settings: GraphicsSettings) {
-    this.group.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      // Only the tall superstructure casts; the deck receives. Keeps the shadow pass cheap.
-      const isTall = o.position.y > DECK_Y + 3;
-      o.castShadow = settings.shadowsEnabled && isTall;
-    });
   }
 
   resetPosition(position: THREE.Vector3, headingDeg: number) {
@@ -82,8 +71,7 @@ export class Carrier {
 
     // Blink the optical landing system datum gently so the deck reads as active.
     const blink = (Math.sin(elapsed * 2.4) + 1) * 0.5;
-    const ols = this.deckLights[this.deckLights.length - 1];
-    if (ols) ols.scale.setScalar(0.9 + blink * 0.2);
+    this.ols.scale.setScalar(0.9 + blink * 0.2);
   }
 
   getPosition(): THREE.Vector3 {

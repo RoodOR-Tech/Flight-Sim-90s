@@ -4,7 +4,6 @@ import { FlightModel, DEFAULT_FLIGHT_CONFIG } from '../flight/FlightModel';
 import { Targetable } from '../game/Types';
 import { AircraftModelResult, buildAircraftModel } from '../rendering/models/AircraftModel';
 import { buildMissileVisual } from '../rendering/models/MissileModel';
-import { GraphicsSettings } from '../rendering/GraphicsPresets';
 
 export type WeaponType = 'cannon' | 'missile';
 
@@ -58,9 +57,9 @@ export class PlayerAircraft implements Targetable {
   private gearAnim = 1; // 1 = down, 0 = up
   private flapAnim = 0;
 
-  constructor(scene: THREE.Scene, settings: GraphicsSettings) {
+  constructor(scene: THREE.Scene) {
     this.root.name = 'player-root';
-    this.model = buildAircraftModel('sea-viper', settings);
+    this.model = buildAircraftModel('sea-viper');
     this.visualRoot.add(this.model.group);
     this.root.add(this.visualRoot);
     scene.add(this.root);

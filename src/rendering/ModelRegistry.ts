@@ -71,10 +71,10 @@ export async function loadOptionalModels(
   const results: Record<string, LoadedModel> = {};
 
   const fallbacks: Record<string, () => THREE.Object3D> = {
-    seaViper: () => buildAircraftModel('sea-viper', settings).group,
-    kestrel9: () => buildAircraftModel('kestrel-9', settings).group,
+    seaViper: () => buildAircraftModel('sea-viper').group,
+    kestrel9: () => buildAircraftModel('kestrel-9').group,
     carrier: () => buildCarrierModel(settings).group,
-    radarSite: () => buildRadarSiteModel(settings).group,
+    radarSite: () => buildRadarSiteModel().group,
   };
 
   for (const [key, slot] of Object.entries(MODEL_SLOTS)) {

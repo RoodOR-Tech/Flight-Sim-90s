@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { hideFromReflection } from '../RenderLayers';
 import { ellipseRing, loftSections, LoftSection } from './LoftBuilder';
 
 const bodyMaterial = new THREE.MeshStandardMaterial({
@@ -27,8 +29,7 @@ let sharedGeometry: {
   body: THREE.BufferGeometry;
   seeker: THREE.BufferGeometry;
   band: THREE.BufferGeometry;
-  fin: THREE.BufferGeometry;
-  wing: THREE.BufferGeometry;
+  fins: THREE.BufferGeometry;
 } | null = null;
 
 function getSharedGeometry() {
@@ -61,7 +62,15 @@ function getSharedGeometry() {
   const wing = new THREE.BoxGeometry(0.3, 0.012, 0.14);
   wing.translate(0.18, 0, 0.05);
 
-  sharedGeometry = { body, seeker, band, fin, wing };
+  // Four tail fins and four mid-body wings in a cruciform arrangement, as a single mesh.
+  const surfaces: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) {
+    const angle = (i / 4) * Math.PI * 2;
+    surfaces.push(fin.clone().rotateZ(angle), wing.clone().rotateZ(angle + Math.PI / 4));
+  }
+  const fins = mergeGeometries(surfaces);
+
+  sharedGeometry = { body, seeker, band, fins };
   return sharedGeometry;
 }
 
@@ -79,19 +88,10 @@ export function buildMissileVisual(scale = 1): THREE.Group {
   group.add(new THREE.Mesh(g.body, bodyMaterial));
   group.add(new THREE.Mesh(g.seeker, seekerMaterial));
   group.add(new THREE.Mesh(g.band, bandMaterial));
-
-  // Four tail fins and four mid-body wings in a cruciform arrangement.
-  for (let i = 0; i < 4; i++) {
-    const angle = (i / 4) * Math.PI * 2;
-    const fin = new THREE.Mesh(g.fin, finMaterial);
-    fin.rotation.z = angle;
-    group.add(fin);
-    const wing = new THREE.Mesh(g.wing, finMaterial);
-    wing.rotation.z = angle + Math.PI / 4;
-    group.add(wing);
-  }
+  group.add(new THREE.Mesh(g.fins, finMaterial));
 
   group.scale.setScalar(scale);
+  hideFromReflection(group);
   group.traverse((o) => {
     if (o instanceof THREE.Mesh) {
       o.castShadow = false;

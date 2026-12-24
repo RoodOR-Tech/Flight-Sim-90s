@@ -298,3 +298,28 @@ CSS 4.99 kB (1.72 kB gzip), `dist/` 1.3 MB. Build emits no warnings.
   output.
 - Water reflectivity and terrain density changes apply on the next mission start.
 - The carrier still cannot be damaged (unchanged, out of scope).
+
+---
+
+## Performance pass
+
+**Bugs fixed:**
+- Quality presets now apply in full straight away. The world used to be built once from the Automatic
+  preset, so choosing Low kept the reflective water and the dense terrain.
+- Adaptive resolution can recover on 60 Hz displays. Vsync kept the frame time above the scale-up
+  threshold, so resolution only ever went down. It now probes upward, backing off when a probe fails.
+- Restarting a mission no longer desynchronises the renderer and the adaptive controller.
+- Medium and High are tone mapped. Three skips tone mapping when a composer is in use, which clipped the sky.
+- The performance overlay counts every pass of the frame, not just the last one.
+
+**Rendering cost:**
+- `MergeStatic.ts` merges the fixed parts of each model into one mesh per material.
+- `TerrainMesh.ts` splits islands into chunks with four levels of detail, at full detail along the coast.
+- Small parts are on `DETAIL_LAYER`, which the water reflection does not draw. Terrain is reflected as a
+  coarse stand-in.
+- The scene is redrawn at 10 fps behind menus and the tactical map.
+- Bloom is now High only. HUD glyphs use a hard shadow instead of a blurred one.
+- The world is built after the loading screen has painted, and terrain slopes reuse the height samples.
+
+**Known limitation:** MSAA is fixed when the WebGL context is created. Switching from Medium or High to
+Low leaves edges without antialiasing until the page is reloaded.

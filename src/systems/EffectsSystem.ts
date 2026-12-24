@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getSoftParticleTexture } from '../rendering/ProceduralTextures';
+import { DETAIL_LAYER } from '../rendering/RenderLayers';
 import { GraphicsSettings } from '../rendering/GraphicsPresets';
 
 type ParticleKind = 'additive' | 'smoke';
@@ -84,6 +85,7 @@ export class EffectsSystem {
       const sprite = new THREE.Sprite(this.additiveMaterial.clone());
       sprite.visible = false;
       sprite.renderOrder = 20;
+      sprite.layers.set(DETAIL_LAYER);
       scene.add(sprite);
       this.pool.push({
         sprite,
@@ -106,6 +108,7 @@ export class EffectsSystem {
     for (let i = 0; i < MAX_DEBRIS; i++) {
       const mesh = new THREE.Mesh(debrisGeo, this.debrisMaterial);
       mesh.visible = false;
+      mesh.layers.set(DETAIL_LAYER);
       scene.add(mesh);
       this.debrisPool.push({
         mesh,

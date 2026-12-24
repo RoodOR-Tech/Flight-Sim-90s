@@ -2,8 +2,12 @@ import {
   ADAPTIVE_COOLDOWN_SECONDS,
   ADAPTIVE_HIGH_FRAME_TIME,
   ADAPTIVE_LOW_FRAME_TIME,
+  ADAPTIVE_MAX_SAMPLE,
   ADAPTIVE_MIN_PIXEL_RATIO,
   ADAPTIVE_MIN_SAMPLES,
+  ADAPTIVE_PROBE_MAX_SECONDS,
+  ADAPTIVE_PROBE_SECONDS,
+  ADAPTIVE_PROBE_STEP,
   ADAPTIVE_RATIO_EPSILON,
   ADAPTIVE_SCALE_DOWN_STEP,
   ADAPTIVE_SCALE_UP_STEP,
@@ -28,6 +32,11 @@ export class AdaptiveQuality {
   private ringFilled = false;
   private cooldown = 0;
   private currentRatio: number;
+  /** Seconds of steady frame rate since the last change. */
+  private steadyTime = 0;
+  private probeInterval = ADAPTIVE_PROBE_SECONDS;
+  /** True from a probe until it has either held for a full interval or been undone. */
+  private probing = false;
 
   constructor(private basePixelRatio: number, private host?: AdaptiveQualityHost) {
     this.currentRatio = basePixelRatio;
@@ -40,6 +49,16 @@ export class AdaptiveQuality {
       this.currentRatio = ratio;
       this.host?.setPixelRatio(ratio);
     }
+  }
+
+  /** Returns to full resolution under a new preset, forgetting what was learned about the old one. */
+  restart(basePixelRatio: number) {
+    this.basePixelRatio = basePixelRatio;
+    this.currentRatio = basePixelRatio;
+    this.probeInterval = ADAPTIVE_PROBE_SECONDS;
+    this.probing = false;
+    this.reset();
+    this.host?.setPixelRatio(basePixelRatio);
   }
 
   getPixelRatio(): number {
@@ -58,10 +77,12 @@ export class AdaptiveQuality {
     return this.ringFilled ? FRAME_TIME_RING_SIZE : this.ringIndex;
   }
 
+  /** Discards timing history. The current resolution is kept. */
   reset() {
     this.ringIndex = 0;
     this.ringFilled = false;
     this.cooldown = 0;
+    this.steadyTime = 0;
   }
 
   /**
@@ -69,7 +90,7 @@ export class AdaptiveQuality {
    * @returns the pixel ratio in force after this update.
    */
   update(frameTimeMs: number, dt: number): number {
-    this.ring[this.ringIndex] = frameTimeMs;
+    this.ring[this.ringIndex] = Math.min(frameTimeMs, ADAPTIVE_MAX_SAMPLE);
     this.ringIndex = (this.ringIndex + 1) % FRAME_TIME_RING_SIZE;
     if (this.ringIndex === 0) this.ringFilled = true;
 
@@ -81,8 +102,22 @@ export class AdaptiveQuality {
     let target = this.currentRatio;
     if (avg > ADAPTIVE_HIGH_FRAME_TIME) {
       target = Math.max(ADAPTIVE_MIN_PIXEL_RATIO, this.currentRatio - ADAPTIVE_SCALE_DOWN_STEP);
+      this.steadyTime = 0;
+      if (this.probing) {
+        this.probing = false;
+        this.probeInterval = Math.min(ADAPTIVE_PROBE_MAX_SECONDS, this.probeInterval * 2);
+      }
     } else if (avg < ADAPTIVE_LOW_FRAME_TIME) {
       target = Math.min(this.basePixelRatio, this.currentRatio + ADAPTIVE_SCALE_UP_STEP);
+    } else {
+      this.steadyTime += dt;
+      if (this.steadyTime >= this.probeInterval) {
+        // Surviving a whole interval means the last probe was affordable.
+        if (this.probing) this.probeInterval = ADAPTIVE_PROBE_SECONDS;
+        this.steadyTime = 0;
+        target = Math.min(this.basePixelRatio, this.currentRatio + ADAPTIVE_PROBE_STEP);
+        this.probing = target > this.currentRatio;
+      }
     }
 
     if (Math.abs(target - this.currentRatio) > ADAPTIVE_RATIO_EPSILON) {

@@ -149,8 +149,9 @@ checkbox on the briefing starts you airborne.
 - **Landing:** gear down (**G**), flaps down (**F**), line up with the deck, ease down to roughly
   60–75 m/s with a gentle sink rate, and touch down in the arresting zone. The landing-guidance box
   near the top of the HUD shows lineup and glide slope, and warns you off a bad approach.
-- If performance is poor, set Settings → Quality Preset to **Low**. Leave it on **Automatic** to let
-  the game scale resolution to your hardware.
+- If performance is poor, set Settings → Quality Preset to **Low**, which takes effect immediately and
+  turns off reflections, shadows and postprocessing. **Automatic** picks a preset from your hardware.
+  Every preset scales resolution down under load and back up when there is room.
 
 ## Settings
 

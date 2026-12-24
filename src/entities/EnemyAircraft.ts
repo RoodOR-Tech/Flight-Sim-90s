@@ -4,7 +4,6 @@ import { FlightModel, DEFAULT_FLIGHT_CONFIG, FlightControls } from '../flight/Fl
 import { Targetable } from '../game/Types';
 import { DifficultySettings } from '../game/Constants';
 import { AircraftModelResult, buildAircraftModel } from '../rendering/models/AircraftModel';
-import { GraphicsSettings } from '../rendering/GraphicsPresets';
 
 export type EnemyState =
   | 'patrol'
@@ -54,12 +53,11 @@ export class EnemyAircraft implements Targetable {
     scene: THREE.Scene,
     spawnPos: THREE.Vector3,
     private difficulty: DifficultySettings,
-    settings: GraphicsSettings,
   ) {
     enemyCounter += 1;
     this.id = `enemy-${enemyCounter}`;
     this.root.name = this.id;
-    this.model = buildAircraftModel('kestrel-9', settings);
+    this.model = buildAircraftModel('kestrel-9');
     this.root.add(this.model.group);
     scene.add(this.root);
 

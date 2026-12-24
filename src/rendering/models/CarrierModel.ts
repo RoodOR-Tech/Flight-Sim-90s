@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { getCarrierDeckTexture, getHullTexture } from '../ProceduralTextures';
 import { GraphicsSettings } from '../GraphicsPresets';
+import { mergeStaticMeshes } from '../MergeStatic';
+import { hideFromReflection } from '../RenderLayers';
 
 /**
  * Named attachment points on the carrier, in carrier-local space.
@@ -38,7 +40,8 @@ export interface CarrierModelResult {
   attachments: Record<CarrierAttachmentName, THREE.Object3D>;
   radarDish: THREE.Object3D;
   wake: THREE.Mesh;
-  deckLights: THREE.Object3D[];
+  /** Optical landing system, which pulses. */
+  ols: THREE.Object3D;
 }
 
 function hullMaterial(): THREE.MeshStandardMaterial {
@@ -235,6 +238,7 @@ function buildIsland(mat: THREE.Material): { group: THREE.Group; radarDish: THRE
 
   // Basic defensive fixtures (close-in weapon mounts) on sponsons.
   const cwsMat = new THREE.MeshStandardMaterial({ color: 0x6f7377, roughness: 0.8, metalness: 0.3 });
+  const domeMat = new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.6 });
   for (const [x, z] of [
     [19.5, -70],
     [-19.5, 92],
@@ -243,7 +247,7 @@ function buildIsland(mat: THREE.Material): { group: THREE.Group; radarDish: THRE
     const mount = new THREE.Group();
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 1.2, 8), cwsMat);
     mount.add(base);
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 6), new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.6 }));
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 6), domeMat);
     dome.position.y = 1.1;
     mount.add(dome);
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.8, 6), cwsMat);
@@ -374,10 +378,13 @@ export function buildCarrierModel(settings: GraphicsSettings): CarrierModelResul
 
   // Shadow policy: the deck receives, the superstructure casts. Nothing else on the ship needs it.
   group.traverse((o) => {
-    if (o instanceof THREE.Mesh) {
-      o.frustumCulled = true;
-    }
+    if (o instanceof THREE.Mesh) o.castShadow = o.position.y > DECK_Y + 3;
   });
 
-  return { group, attachments, radarDish: island.radarDish, wake, deckLights: lights.lights };
+  // The lights are too small to show up in the water reflection.
+  hideFromReflection(lights.group);
+  const ols = lights.lights[lights.lights.length - 1];
+  mergeStaticMeshes(group, [island.radarDish, wake, ols]);
+
+  return { group, attachments, radarDish: island.radarDish, wake, ols };
 }

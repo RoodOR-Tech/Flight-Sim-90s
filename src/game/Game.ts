@@ -29,6 +29,7 @@ import { Targetable } from './Types';
 import { CARRIER_LOCAL } from '../entities/Carrier';
 import {
   applyRendererQuality,
+  basePixelRatio,
   createCamera,
   createRenderer,
   createScene,
@@ -42,7 +43,7 @@ import { CockpitView } from '../rendering/CockpitView';
 import { AssetLoader } from '../rendering/AssetLoader';
 import { MODEL_SLOTS, loadOptionalModels } from '../rendering/ModelRegistry';
 import { inspectModel, logModelReport } from '../rendering/ModelDiagnostics';
-import { MAX_PIXEL_RATIO } from '../rendering/RenderConstants';
+import { MENU_FRAME_INTERVAL } from '../rendering/RenderConstants';
 
 type LaunchPhase = 'none' | 'onDeck' | 'catapult' | 'airborne';
 
@@ -66,7 +67,7 @@ export class Game {
   private mission = new MissionManager();
   private combat = new CombatSystem();
   private radar = new RadarSystem();
-  private effects: EffectsSystem;
+  private effects!: EffectsSystem;
   private playerInputAdapter: PlayerInputAdapter;
 
   private player!: PlayerAircraft;
@@ -94,6 +95,11 @@ export class Game {
   private perf: PerformanceMonitor;
   private adaptive: AdaptiveQuality;
   private post: PostProcessing | null = null;
+  /** Identifies the latest pipeline request, so a slower earlier one is thrown away. */
+  private postRequest = 0;
+  /** When the scene was last drawn; -Infinity forces a redraw. */
+  private lastDrawTime = -Infinity;
+  private wasLive = false;
   private cockpit!: CockpitView;
   private assets: AssetLoader;
 
@@ -120,7 +126,7 @@ export class Game {
   private rigInput: CameraRigInput;
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
-    this.graphics = resolvePreset('auto');
+    this.graphics = resolvePreset(this.state.settings.graphicsQuality);
 
     this.renderer = createRenderer(canvas, this.graphics);
     this.scene = createScene();
@@ -129,12 +135,9 @@ export class Game {
     this.scene.add(this.camera);
 
     this.assets = new AssetLoader(this.renderer);
-    this.world = new WorldBuilder(this.scene, this.graphics);
-    this.effects = new EffectsSystem(this.scene, this.graphics);
-    this.cockpit = new CockpitView(this.camera);
-
-    this.adaptive = new AdaptiveQuality(this.renderer.getPixelRatio(), {
+    this.adaptive = new AdaptiveQuality(basePixelRatio(this.graphics), {
       setPixelRatio: (r) => {
+        this.lastDrawTime = -Infinity; // resizing clears the canvas
         this.renderer.setPixelRatio(r);
         this.post?.setSize(window.innerWidth, window.innerHeight);
       },
@@ -191,7 +194,6 @@ export class Game {
 
     this.hud.setVisible(false);
     this.exposeTestState();
-    void this.initializePostProcessing();
     void this.showLoading();
   }
 
@@ -265,6 +267,8 @@ export class Game {
         graphicsQuality: this.effectiveGraphicsLabel(),
         pixelRatio: this.renderer.getPixelRatio(),
         postProcessing: this.post?.isEnabled() ?? false,
+        reflectiveWater: this.world?.ocean.isReflective() ?? false,
+        drawCalls: this.renderer.info.render.calls,
         // Positions, so an automated regression run can navigate the mission end to end.
         position: fm ? fm.position.toArray() : [0, 0, 0],
         pitchDeg: fm ? fm.getPitchDegrees() : 0,
@@ -289,12 +293,17 @@ export class Game {
   }
 
   private async initializePostProcessing() {
-    if (!this.graphics.postProcessing) {
-      this.post?.dispose();
-      this.post = null;
+    const request = ++this.postRequest;
+    this.post?.dispose();
+    this.post = null;
+    if (!this.graphics.postProcessing) return;
+    const post = await PostProcessing.create(this.renderer, this.scene, this.camera, this.graphics);
+    if (request !== this.postRequest) {
+      post.dispose();
       return;
     }
-    this.post = await PostProcessing.create(this.renderer, this.scene, this.camera, this.graphics);
+    this.post = post;
+    this.lastDrawTime = -Infinity;
   }
 
 
@@ -313,28 +322,35 @@ export class Game {
   /**
    * Reports real initialization stages on the loading screen.
    *
-   * The world, terrain and carrier are already built by the constructor (they are procedural); this
-   * pass probes for the *optional* external models, which is genuine async work that can fail. The
-   * mission is not offered until it completes, but a missing optional GLB never blocks it.
+   * The world is built here rather than in the constructor so the loading screen is on display while
+   * it happens. The pass then probes for the *optional* external models, which is genuine async work
+   * that can fail. The mission is not offered until it completes, but a missing optional GLB never
+   * blocks it.
    */
   private async showLoading() {
     this.state.screen = 'loading';
-    this.startLoop();
 
-    const totalSteps = 6;
+    const totalSteps = 5;
     let completed = 0;
     const advance = (label: string) => {
       completed += 1;
       this.loading.setStage(label);
       this.loading.setProgress(completed / totalSteps);
-      // Yield to the browser so the loading bar actually paints between stages.
-      return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      // Yield to the browser so the loading bar actually paints between stages. An animation frame
+      // callback runs just before the paint, so continue from a task queued behind it.
+      return new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
     };
 
+    // Everything after this needs the world, so a failure here must not be swallowed below.
+    await advance('Environment and terrain');
+    this.world = new WorldBuilder(this.scene, this.graphics);
+    await advance('Core systems');
+    this.effects = new EffectsSystem(this.scene, this.graphics);
+    this.cockpit = new CockpitView(this.camera);
+    void this.initializePostProcessing();
+    this.startLoop();
+
     try {
-      await advance('Core systems');
-      await advance('Environment and atmosphere');
-      await advance('Terrain and islands');
 
       // Probe optional external models. Each resolves to either a GLB or a procedural fallback.
       this.assets.setTotalSteps(Object.keys(MODEL_SLOTS).length);
@@ -414,6 +430,10 @@ export class Game {
   /** Re-resolves the graphics preset and pushes it through every subsystem that depends on it. */
   private applyGraphicsQuality() {
     const next = resolvePreset(this.state.settings.graphicsQuality);
+    // This runs on every settings change and mission start. Leave everything alone, including the
+    // resolution the adaptive controller has settled on, unless the preset really changed.
+    if ((Object.keys(next) as Array<keyof GraphicsSettings>).every((k) => next[k] === this.graphics[k])) return;
+
     const postProcessingChanged = next.postProcessing !== this.graphics.postProcessing
       || next.bloom !== this.graphics.bloom
       || next.antialiasPass !== this.graphics.antialiasPass
@@ -421,20 +441,13 @@ export class Game {
 
     this.graphics = next;
     applyRendererQuality(this.renderer, next);
-    this.adaptive.setBasePixelRatio(
-      Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO, next.maxPixelRatio),
-    );
-    this.adaptive.reset();
+    this.adaptive.restart(basePixelRatio(next));
     this.world.applyQuality(next);
     this.effects.applyQuality(next);
 
-    if (postProcessingChanged) {
-      this.post?.dispose();
-      this.post = null;
-      void this.initializePostProcessing();
-    }
-    // Note: water reflectivity and terrain mesh density are baked at construction; they take
-    // effect on the next mission start rather than mid-flight, to avoid a visible rebuild hitch.
+    if (postProcessingChanged) void this.initializePostProcessing();
+    // Terrain density changes rebuild the island meshes, which causes a brief hitch. Settings can
+    // only be opened from a menu, so it is never seen in flight.
   }
 
   private effectiveGraphicsLabel(): string {
@@ -521,7 +534,7 @@ export class Game {
     for (const u of this.groundUnits) u.dispose(this.scene);
     this.groundUnits = [];
 
-    if (!this.player) this.player = new PlayerAircraft(this.scene, this.graphics);
+    if (!this.player) this.player = new PlayerAircraft(this.scene);
     this.player.resetForMission(MISSIONS[this.missionId].loadout);
 
     if (!this.groundTarget) {
@@ -529,7 +542,7 @@ export class Game {
       // above or sinks into the radar plateau.
       const radarPos = WORLD_LAYOUT.radarSitePosition.clone();
       radarPos.y = this.world.terrain.radarPadHeight;
-      this.groundTarget = new GroundTarget(this.scene, radarPos, this.graphics);
+      this.groundTarget = new GroundTarget(this.scene, radarPos);
     } else {
       this.groundTarget.resetForMission();
     }
@@ -652,7 +665,7 @@ export class Game {
       this.perf.sample(rawDt, frameTimeMs);
 
       // Dynamic resolution only runs during gameplay, where the cost actually varies.
-      if (this.state.screen === 'playing' && !this.state.paused) {
+      if (this.isLive()) {
         this.adaptive.update(frameTimeMs, rawDt);
       }
 
@@ -680,7 +693,7 @@ export class Game {
       } else {
         this.input.endFrame();
       }
-      this.render(rawDt);
+      this.render(rawDt, now);
     };
     requestAnimationFrame(loop);
   }
@@ -809,8 +822,8 @@ export class Game {
   private spawnEnemies() {
     if (this.enemies.length > 0) return;
     const diff = DIFFICULTY_TABLE[this.state.settings.difficulty];
-    this.enemies.push(new EnemyAircraft(this.scene, WORLD_LAYOUT.enemySpawnA.clone(), diff, this.graphics));
-    this.enemies.push(new EnemyAircraft(this.scene, WORLD_LAYOUT.enemySpawnB.clone(), diff, this.graphics));
+    this.enemies.push(new EnemyAircraft(this.scene, WORLD_LAYOUT.enemySpawnA.clone(), diff));
+    this.enemies.push(new EnemyAircraft(this.scene, WORLD_LAYOUT.enemySpawnB.clone(), diff));
   }
 
   /**
@@ -1063,10 +1076,24 @@ export class Game {
   // Rendering & camera
   // ------------------------------------------------------------------
 
-  private render(rawDt: number) {
-    const playing = this.state.screen === 'playing' && !this.state.paused && !this.tacticalMap.isVisible();
+  /** True while the simulation is running, as opposed to frozen behind a menu or the map. */
+  private isLive(): boolean {
+    return this.state.screen === 'playing' && !this.state.paused && !this.tacticalMap.isVisible();
+  }
 
-    if (playing) {
+  private render(rawDt: number, now: number) {
+    const live = this.isLive();
+    this.fpsEl.style.display = this.state.settings.showFps ? 'block' : 'none';
+
+    // Nothing in the scene moves behind a menu, so redraw it only occasionally. The browser keeps
+    // showing the last frame in between.
+    const changed = live !== this.wasLive;
+    this.wasLive = live;
+    if (!live) this.input.consumeMouseDelta(); // so the view does not lurch when gameplay resumes
+    if (!live && !changed && now - this.lastDrawTime < MENU_FRAME_INTERVAL) return;
+    this.lastDrawTime = now;
+
+    if (live) {
       this.perf.beginSubsystem('camera');
       this.updateCamera(rawDt);
       this.perf.endSubsystem('camera');
@@ -1074,18 +1101,14 @@ export class Game {
       this.perf.beginSubsystem('hud');
       this.hud.render(this.computeHUDData(), rawDt);
       this.perf.endSubsystem('hud');
-    } else {
-      // Drain queued mouse motion so the view does not lurch when gameplay resumes.
-      this.input.consumeMouseDelta();
     }
 
     if (this.tacticalMap.isVisible()) {
       this.tacticalMap.render(this.computeMapContacts(), this.mission.objectiveText());
     }
 
-    this.fpsEl.style.display = this.state.settings.showFps ? 'block' : 'none';
-
     this.perf.beginSubsystem('draw');
+    this.renderer.info.reset();
     // Postprocessing composites when available; otherwise fall straight through to the renderer.
     if (!this.post?.render(rawDt)) {
       this.renderer.render(this.scene, this.camera);
@@ -1149,9 +1172,8 @@ export class Game {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.post?.setSize(window.innerWidth, window.innerHeight);
-    this.adaptive.setBasePixelRatio(
-      Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO, this.graphics.maxPixelRatio),
-    );
+    this.adaptive.setBasePixelRatio(basePixelRatio(this.graphics));
+    this.lastDrawTime = -Infinity; // resizing clears the canvas
   };
 
   private onContextLost = (event: Event) => {
@@ -1164,6 +1186,7 @@ export class Game {
   private onContextRestored = () => {
     console.warn('[Game] WebGL context restored — reapplying renderer state.');
     applyRendererQuality(this.renderer, this.graphics);
+    this.renderer.setPixelRatio(this.adaptive.getPixelRatio());
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.post?.setSize(window.innerWidth, window.innerHeight);
     this.cameraRig.snap();

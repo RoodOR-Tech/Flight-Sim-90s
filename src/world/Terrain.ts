@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { IslandDefinition, PlateauDefinition, TerrainField } from './TerrainField';
 import { GraphicsSettings } from '../rendering/GraphicsPresets';
-import { getConcreteTexture, getRockTexture } from '../rendering/ProceduralTextures';
+import { getRockTexture } from '../rendering/ProceduralTextures';
 import { buildDecorativeBuilding, buildPatrolBoat } from '../game/AssetFactory';
 import { WORLD_LAYOUT } from './WorldLayout';
+import { TerrainMesh } from './TerrainMesh';
+import { mergeStaticMeshes } from '../rendering/MergeStatic';
+import { hideFromReflection } from '../rendering/RenderLayers';
 
 export interface Landform {
   x: number;
@@ -19,6 +22,7 @@ export interface CivilianStructure {
 
 const MAIN_ISLAND = { x: 2400, z: -3200, radius: 640 };
 const RADAR_PLATEAU_HEIGHT = 42;
+const SEABED_Y = -3.2;
 
 // Biome colours, blended per-vertex by elevation and slope.
 const COLOR_SAND = new THREE.Color(0xcbb894);
@@ -46,7 +50,8 @@ export class Terrain {
   /** Height the radar site sits at, sampled from the field so the model never floats or sinks. */
   radarPadHeight = RADAR_PLATEAU_HEIGHT;
 
-  private meshes: THREE.Mesh[] = [];
+  private meshes: TerrainMesh[] = [];
+  private segments = 0;
   private props: THREE.Object3D[] = [];
   private terrainMaterial: THREE.MeshStandardMaterial;
 
@@ -128,60 +133,79 @@ export class Terrain {
       flatShading: false,
     });
 
-    for (const island of islands) {
-      const isMain = island.radius === MAIN_ISLAND.radius;
-      // The mainland is big enough to fly low over, so it gets full mesh density like the main island.
-      const detailed = isMain || island === mainland;
-      const segments = detailed ? settings.terrainSegments : Math.max(32, Math.floor(settings.terrainSegments * 0.35));
-      const mesh = this.buildIslandMesh(island, segments, island === mainland ? COLOR_STEPPE : null);
-      mesh.receiveShadow = settings.shadowsEnabled && isMain;
-      this.meshes.push(mesh);
-      scene.add(mesh);
-    }
+    this.buildIslands(settings);
+    this.buildProps();
+    this.applyShadows(settings);
+  }
 
-    this.buildProps(settings);
+  /** (Re)builds the island meshes at the preset's grid density. The height field itself never changes. */
+  private buildIslands(settings: GraphicsSettings) {
+    for (const mesh of this.meshes) mesh.dispose();
+    this.segments = settings.terrainSegments;
+    this.meshes = this.field.islands.map((island) => {
+      // The mainland is big enough to fly low over, so it gets full mesh density like the main island.
+      const isMainland = island.radius === WORLD_LAYOUT.mainland.radius;
+      const detailed = isMainland || island.radius === MAIN_ISLAND.radius;
+      // Islets are one chunk each. Multiples of 8 keep every level of detail available.
+      const segments = detailed ? this.segments : Math.max(32, Math.round((this.segments * 0.35) / 8) * 8);
+      const mesh = this.buildIslandMesh(island, segments, detailed ? 4 : 1, isMainland ? COLOR_STEPPE : null);
+      this.scene.add(mesh.group);
+      return mesh;
+    });
+    this.applyShadows(settings);
   }
 
   /**
    * Builds one island as a displaced grid. The grid extends slightly past the island radius so
    * the shoreline closes below sea level and no gap shows between land and water.
    */
-  private buildIslandMesh(island: IslandDefinition, segments: number, tint: THREE.Color | null = null): THREE.Mesh {
-    const extent = island.radius * 1.18;
-    const size = extent * 2;
+  private buildIslandMesh(
+    island: IslandDefinition,
+    segments: number,
+    chunksPerSide: number,
+    tint: THREE.Color | null,
+  ): TerrainMesh {
+    const size = island.radius * 1.18 * 2;
+    const cell = size / segments;
+    const stride = segments + 1;
     const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
     geometry.rotateX(-Math.PI / 2);
 
     const pos = geometry.attributes.position as THREE.BufferAttribute;
+    const heights = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      heights[i] = this.field.heightAt(pos.getX(i) + island.cx, pos.getZ(i) + island.cz);
+    }
+
     const colors = new Float32Array(pos.count * 3);
     const color = new THREE.Color();
-
     for (let i = 0; i < pos.count; i++) {
-      const localX = pos.getX(i);
-      const localZ = pos.getZ(i);
-      const worldX = localX + island.cx;
-      const worldZ = localZ + island.cz;
+      // Slope from the neighbouring samples. Evaluating the noise field again for each one would
+      // make this loop several times slower.
+      const x = i % stride;
+      const z = Math.floor(i / stride);
+      const west = x > 0 ? i - 1 : i;
+      const east = x < segments ? i + 1 : i;
+      const north = z > 0 ? i - stride : i;
+      const south = z < segments ? i + stride : i;
+      const slope = Math.atan(Math.hypot(heights[east] - heights[west], heights[south] - heights[north]) / (2 * cell));
 
-      let h = this.field.heightAt(worldX, worldZ);
       // Push the outer skirt below the waterline so the island visually seats into the sea.
-      if (h <= 0.02) h = -3.2;
+      const h = heights[i] <= 0.02 ? SEABED_Y : heights[i];
       pos.setY(i, h);
-
-      const slope = this.field.slopeAt(worldX, worldZ, 3);
       this.biomeColor(h, slope, color);
       // Above the beach, pull the biome colour most of the way toward the tint (if any).
       if (tint && h > 3.5) color.lerp(tint, 0.72);
-      colors[i * 3] = color.r;
-      colors[i * 3 + 1] = color.g;
-      colors[i * 3 + 2] = color.b;
+      color.toArray(colors, i * 3);
     }
 
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.computeVertexNormals();
-    geometry.computeBoundingSphere();
 
-    const mesh = new THREE.Mesh(geometry, this.terrainMaterial);
-    mesh.position.set(island.cx, 0, island.cz);
+    const mesh = new TerrainMesh(
+      geometry, this.terrainMaterial, segments, chunksPerSide, cell, (i) => heights[i] <= 0.02,
+    );
+    mesh.group.position.set(island.cx, 0, island.cz);
     return mesh;
   }
 
@@ -213,10 +237,7 @@ export class Terrain {
   }
 
   /** Places the coastal settlement, radio tower, patrol boat and distant escorts. */
-  private buildProps(settings: GraphicsSettings) {
-    const concrete = getConcreteTexture();
-    void concrete;
-
+  private buildProps() {
     // Civilian settlement on a gentler stretch of coast, east of the radar pad.
     const settlement: Array<{ kind: 'hut' | 'warehouse' | 'tower'; x: number; z: number; radius: number }> = [
       { kind: 'warehouse', x: MAIN_ISLAND.x + 230, z: MAIN_ISLAND.z + 300, radius: 10 },
@@ -233,11 +254,7 @@ export class Terrain {
       // Face buildings roughly downhill so they read as sited on the terrain.
       const n = this.field.normalAt(s.x, s.z, 4);
       building.rotation.y = Math.atan2(n.x, n.z);
-      building.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.castShadow = settings.shadowsEnabled;
-      });
-      this.scene.add(building);
-      this.props.push(building);
+      this.addProp(building);
       this.civilianStructures.push({
         position: new THREE.Vector3(s.x, groundY + 2, s.z),
         radius: s.radius,
@@ -248,8 +265,7 @@ export class Terrain {
     const boat = buildPatrolBoat();
     boat.position.set(MAIN_ISLAND.x - 620, 0.9, MAIN_ISLAND.z + 640);
     boat.rotation.y = 1.15;
-    this.scene.add(boat);
-    this.props.push(boat);
+    this.addProp(boat);
     this.civilianStructures.push({ position: boat.position.clone(), radius: 7 });
 
     // Distant task-group escorts (decorative silhouettes).
@@ -261,9 +277,16 @@ export class Terrain {
       escort.scale.setScalar(2.3);
       escort.position.set(x, 1.4, z);
       escort.rotation.y = rot;
-      this.scene.add(escort);
-      this.props.push(escort);
+      this.addProp(escort);
     }
+  }
+
+  /** Adds a piece of fixed scenery, merged down to one mesh per material. */
+  private addProp(prop: THREE.Object3D) {
+    hideFromReflection(prop);
+    mergeStaticMeshes(prop);
+    this.scene.add(prop);
+    this.props.push(prop);
   }
 
   /** Height query used by collision and prop placement — same field that built the mesh. */
@@ -271,12 +294,22 @@ export class Terrain {
     return Math.max(0, this.field.heightAt(x, z));
   }
 
+  update(cameraPosition: THREE.Vector3) {
+    for (const mesh of this.meshes) mesh.update(cameraPosition);
+  }
+
+  setReflecting(reflecting: boolean) {
+    for (const mesh of this.meshes) mesh.setReflecting(reflecting);
+  }
+
   applyQuality(settings: GraphicsSettings) {
-    // Only the main island (the largest mesh) receives shadows; islets are too far to matter.
-    const mainMesh = this.meshes[0];
-    for (const mesh of this.meshes) {
-      mesh.receiveShadow = settings.shadowsEnabled && mesh === mainMesh;
-    }
+    if (settings.terrainSegments !== this.segments) this.buildIslands(settings);
+    else this.applyShadows(settings);
+  }
+
+  private applyShadows(settings: GraphicsSettings) {
+    // Only the main island receives shadows; the others are too far to matter.
+    this.meshes.forEach((mesh, i) => mesh.setReceiveShadow(settings.shadowsEnabled && i === 0));
     for (const prop of this.props) {
       prop.traverse((o) => {
         if (o instanceof THREE.Mesh) o.castShadow = settings.shadowsEnabled;
@@ -285,10 +318,7 @@ export class Terrain {
   }
 
   dispose() {
-    for (const mesh of this.meshes) {
-      this.scene.remove(mesh);
-      mesh.geometry.dispose();
-    }
+    for (const mesh of this.meshes) mesh.dispose();
     this.meshes = [];
     for (const prop of this.props) this.scene.remove(prop);
     this.props = [];

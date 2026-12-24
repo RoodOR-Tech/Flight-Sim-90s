@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { buildWing, ellipseRing, loftSections, LoftSection, mirrorX } from './LoftBuilder';
 import { getAircraftPanelTexture } from '../ProceduralTextures';
-import { GraphicsSettings } from '../GraphicsPresets';
+import { mergeStaticMeshes } from '../MergeStatic';
+import { hideFromReflection } from '../RenderLayers';
 
 /**
  * Procedural aircraft models.
@@ -152,7 +153,7 @@ function buildGearLeg(
 // Sea Viper — player airframe
 // ---------------------------------------------------------------------------
 
-function buildSeaViper(settings: GraphicsSettings): AircraftModelResult {
+function buildSeaViper(): AircraftModelResult {
   const group = new THREE.Group();
   group.name = 'sea-viper';
   const disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
@@ -511,9 +512,7 @@ function buildSeaViper(settings: GraphicsSettings): AircraftModelResult {
     damageEffectPoints.push(p);
   }
 
-  applyShadowPolicy(group, settings);
-
-  return {
+  const model: AircraftModelResult = {
     group,
     gearGroup,
     gearDoors,
@@ -532,13 +531,15 @@ function buildSeaViper(settings: GraphicsSettings): AircraftModelResult {
     length: 9.2,
     dispose: () => disposeAll(disposables),
   };
+  finishModel(model, disposables);
+  return model;
 }
 
 // ---------------------------------------------------------------------------
 // Kestrel-9 — hostile airframe (deliberately different silhouette)
 // ---------------------------------------------------------------------------
 
-function buildKestrel9(settings: GraphicsSettings): AircraftModelResult {
+function buildKestrel9(): AircraftModelResult {
   const group = new THREE.Group();
   group.name = 'kestrel-9';
   const disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
@@ -793,9 +794,7 @@ function buildKestrel9(settings: GraphicsSettings): AircraftModelResult {
     damageEffectPoints.push(p);
   }
 
-  applyShadowPolicy(group, settings);
-
-  return {
+  const model: AircraftModelResult = {
     group,
     gearGroup,
     gearDoors,
@@ -814,24 +813,41 @@ function buildKestrel9(settings: GraphicsSettings): AircraftModelResult {
     length: 10.0,
     dispose: () => disposeAll(disposables),
   };
+  finishModel(model, disposables);
+  return model;
 }
 
-function applyShadowPolicy(group: THREE.Group, settings: GraphicsSettings) {
-  group.traverse((o) => {
-    if (o instanceof THREE.Mesh) {
-      const mat = o.material as THREE.Material;
-      // Transparent/additive parts (canopy, glows, flames) must never cast shadows.
-      const isTransparent = Array.isArray(mat) ? false : mat.transparent === true;
-      o.castShadow = settings.shadowsEnabled && !isTransparent;
-      o.receiveShadow = false;
-    }
+/** Applies the shadow and reflection policy, then merges everything that is not animated. */
+function finishModel(model: AircraftModelResult, disposables: Array<THREE.BufferGeometry | THREE.Material>) {
+  model.group.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    // Transparent/additive parts (canopy, glows, flames) must never cast shadows. Whether shadows are
+    // drawn at all is decided by the sun light, so this holds for every quality preset.
+    o.castShadow = !(o.material as THREE.Material).transparent;
+    o.receiveShadow = false;
   });
+
+  const moving = [
+    model.gearGroup,
+    ...model.gearDoors,
+    model.leftFlap,
+    model.rightFlap,
+    model.leftAileron,
+    model.rightAileron,
+    ...model.rudders,
+    ...model.engineGlows,
+    ...model.afterburnerFlames,
+    ...model.navLights,
+  ];
+  // The airframe itself is enough of a silhouette for the water reflection.
+  for (const part of moving) hideFromReflection(part);
+  disposables.push(...mergeStaticMeshes(model.group, moving));
 }
 
 function disposeAll(items: Array<THREE.BufferGeometry | THREE.Material>) {
   for (const item of items) item.dispose();
 }
 
-export function buildAircraftModel(kind: AirframeKind, settings: GraphicsSettings): AircraftModelResult {
-  return kind === 'sea-viper' ? buildSeaViper(settings) : buildKestrel9(settings);
+export function buildAircraftModel(kind: AirframeKind): AircraftModelResult {
+  return kind === 'sea-viper' ? buildSeaViper() : buildKestrel9();
 }

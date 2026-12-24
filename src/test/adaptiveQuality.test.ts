@@ -160,4 +160,54 @@ describe('AdaptiveQuality', () => {
     feed(aq, 10, 5);
     expect(aq.getAverageFrameTime()).toBeCloseTo(10, 5);
   });
+
+  describe('on a 60 Hz display, where vsync hides any headroom', () => {
+    const VSYNC = 1000 / 60;
+    const seconds = (aq: AdaptiveQuality, ms: number, s: number) => feed(aq, ms, Math.round((s * 1000) / ms));
+
+    it('recovers to full resolution once the slowdown passes', () => {
+      const aq = new AdaptiveQuality(1);
+      seconds(aq, 30, 30);
+      expect(aq.getPixelRatio()).toBeLessThan(0.65);
+      seconds(aq, VSYNC, 60);
+      expect(aq.getPixelRatio()).toBeCloseTo(1, 5);
+    });
+
+    it('backs off instead of flapping when more resolution is not affordable', () => {
+      const { host, calls } = makeHost();
+      const aq = new AdaptiveQuality(1, host);
+      const run = (s: number) => {
+        for (let t = 0; t < s;) {
+          const ms = aq.getPixelRatio() > 0.8 ? 25 : VSYNC;
+          aq.update(ms, ms / 1000);
+          t += ms / 1000;
+        }
+      };
+      run(60);
+      calls.length = 0;
+      run(120);
+      expect(calls.length).toBeLessThanOrEqual(8);
+      expect(aq.getPixelRatio()).toBeLessThanOrEqual(0.8);
+    });
+  });
+
+  it('is not thrown off by a single long stall', () => {
+    const { host, calls } = makeHost();
+    const aq = new AdaptiveQuality(2, host);
+    feed(aq, 16, 40);
+    aq.update(30000, 0.05);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('keeps its resolution across a reset but returns to full on a new preset', () => {
+    const { host, calls } = makeHost();
+    const aq = new AdaptiveQuality(2, host);
+    fillRing(aq, 40);
+    const dropped = aq.getPixelRatio();
+    aq.reset();
+    expect(aq.getPixelRatio()).toBe(dropped);
+    aq.restart(1.5);
+    expect(aq.getPixelRatio()).toBe(1.5);
+    expect(calls[calls.length - 1]).toBe(1.5);
+  });
 });

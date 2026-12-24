@@ -28,7 +28,9 @@ export class WorldBuilder {
 
   constructor(scene: THREE.Scene, settings: GraphicsSettings) {
     this.sky = new Sky(scene, settings);
-    this.ocean = new Ocean(scene, settings, this.sky.sunDirection);
+    this.ocean = new Ocean(scene, settings, this.sky.sunDirection, (reflecting) =>
+      this.terrain.setReflecting(reflecting),
+    );
     this.clouds = new Clouds(scene, settings, this.sky.getFogColor());
     this.terrain = new Terrain(scene, settings);
     this.carrier = new Carrier(
@@ -57,14 +59,15 @@ export class WorldBuilder {
     this.sky.follow(playerPosition);
     this.ocean.update(dt, cameraPosition, this.sky.sunDirection);
     this.clouds.update(dt, cameraPosition);
+    this.terrain.update(cameraPosition);
     this.carrier.update(dt, this.elapsed);
   }
 
   applyQuality(settings: GraphicsSettings) {
     this.sky.applyQuality(settings);
+    this.ocean.applyQuality(settings);
     this.clouds.applyQuality(settings);
     this.terrain.applyQuality(settings);
-    this.carrier.applyQuality(settings);
   }
 
   /** Reset per-mission animation state without rebuilding geometry. */

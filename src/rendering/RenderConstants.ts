@@ -54,6 +54,8 @@ export const HEMI_GROUND_COLOR = 0x2f3a2c;
 // --- Renderer ---
 export const TONE_MAPPING_EXPOSURE = 0.80;
 export const MAX_PIXEL_RATIO = 2;
+/** Redraw interval (ms) for the frozen scene behind menus and the tactical map. */
+export const MENU_FRAME_INTERVAL = 100;
 
 // --- Adaptive quality (ring-buffer dynamic resolution) ---
 // Pattern reference: OpenSkyFlight `js/rendering/AdaptiveQualityManager.js`.
@@ -70,6 +72,18 @@ export const ADAPTIVE_MIN_PIXEL_RATIO = 0.55;
 export const ADAPTIVE_RATIO_EPSILON = 0.015;
 /** Minimum seconds between two adaptive changes, damping rapid flapping. */
 export const ADAPTIVE_COOLDOWN_SECONDS = 1.25;
+/** Longest single frame (ms) recorded, so one stall or tab switch cannot force a scale-down. */
+export const ADAPTIVE_MAX_SAMPLE = 100;
+/**
+ * With vsync the frame time never drops below the refresh interval, so on a 60 Hz display the
+ * scale-up threshold above is unreachable. After this many steady seconds the controller instead
+ * tries one step up and keeps it if the frame rate holds.
+ */
+export const ADAPTIVE_PROBE_SECONDS = 4;
+/** Must stay below the down step, so a failed probe is fully undone. */
+export const ADAPTIVE_PROBE_STEP = 0.06;
+/** Each failed probe doubles the wait before the next, up to this. */
+export const ADAPTIVE_PROBE_MAX_SECONDS = 64;
 
 // --- Ocean ---
 export const OCEAN_SIZE = 24000;
