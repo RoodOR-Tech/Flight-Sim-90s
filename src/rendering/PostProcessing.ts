@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GraphicsSettings } from './GraphicsPresets';
 
 /**
- * Optional postprocessing pipeline (SMAA antialiasing + restrained bloom + vignette).
+ * Optional postprocessing pipeline (SMAA antialiasing + restrained bloom + tone mapping + vignette).
  *
  * Every part of this is best-effort. The `postprocessing` package is imported dynamically and the
  * whole construction is wrapped in try/catch, because a WebGL feature gap or a shader compile
@@ -13,6 +13,7 @@ import { GraphicsSettings } from './GraphicsPresets';
  */
 export class PostProcessing {
   private composer: any | null = null;
+  private renderer: THREE.WebGLRenderer | null = null;
   private bloomEffect: any | null = null;
   private vignetteEffect: any | null = null;
   private enabled = false;
@@ -40,7 +41,7 @@ export class PostProcessing {
   ) {
     try {
       const mod = await import('postprocessing');
-      const { EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, VignetteEffect, BlendFunction } = mod as any;
+      const { EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect, BlendFunction } = mod as any;
 
       const composer = new EffectComposer(renderer, {
         // Half-float avoids banding in the bloom pass while staying cheap.
@@ -67,6 +68,10 @@ export class PostProcessing {
         effects.push(this.bloomEffect);
       }
 
+      // Three only tone maps when drawing straight to the screen, so the composer has to do it. This
+      // matches the renderer's ACES curve and uses its exposure. It follows bloom, which needs HDR.
+      effects.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }));
+
       if (settings.vignette) {
         this.vignetteEffect = new VignetteEffect({
           blendFunction: BlendFunction.NORMAL,
@@ -76,12 +81,11 @@ export class PostProcessing {
         effects.push(this.vignetteEffect);
       }
 
-      if (effects.length > 0) {
-        composer.addPass(new EffectPass(camera, ...effects));
-      }
+      composer.addPass(new EffectPass(camera, ...effects));
 
       composer.setSize(window.innerWidth, window.innerHeight);
       this.composer = composer;
+      this.renderer = renderer;
       this.enabled = true;
     } catch (err) {
       console.warn(
@@ -118,6 +122,7 @@ export class PostProcessing {
       return true;
     } catch (err) {
       console.warn('[PostProcessing] Render failed; disabling the pipeline.', err);
+      if (this.renderer) this.renderer.autoClear = true;
       this.enabled = false;
       return false;
     }
@@ -129,6 +134,9 @@ export class PostProcessing {
     } catch {
       // Ignore disposal errors on teardown.
     }
+    // The composer turns this off for its own passes; direct rendering needs it back.
+    if (this.renderer) this.renderer.autoClear = true;
+    this.renderer = null;
     this.composer = null;
     this.enabled = false;
   }

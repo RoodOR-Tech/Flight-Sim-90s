@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getConcreteTexture, getHullTexture } from '../ProceduralTextures';
-import { GraphicsSettings } from '../GraphicsPresets';
+import { mergeStaticMeshes } from '../MergeStatic';
+import { hideFromReflection } from '../RenderLayers';
 
 export interface RadarSiteModelResult {
   group: THREE.Group;
@@ -20,7 +21,7 @@ export interface RadarSiteModelResult {
  * buildings, a generator shed and perimeter fencing — enough structure to read clearly as a
  * military target from strike altitude.
  */
-export function buildRadarSiteModel(settings: GraphicsSettings): RadarSiteModelResult {
+export function buildRadarSiteModel(): RadarSiteModelResult {
   const group = new THREE.Group();
   group.name = 'radar-site';
   const disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
@@ -55,7 +56,7 @@ export function buildRadarSiteModel(settings: GraphicsSettings): RadarSiteModelR
   disposables.push(padGeo);
   const pad = new THREE.Mesh(padGeo, concreteMat);
   pad.position.y = 0.7;
-  pad.receiveShadow = settings.shadowsEnabled;
+  pad.receiveShadow = true;
   group.add(pad);
 
   // --- Pedestal ---
@@ -63,7 +64,7 @@ export function buildRadarSiteModel(settings: GraphicsSettings): RadarSiteModelR
   disposables.push(pedestalGeo);
   const pedestal = new THREE.Mesh(pedestalGeo, metalMat);
   pedestal.position.y = 3.5;
-  pedestal.castShadow = settings.shadowsEnabled;
+  pedestal.castShadow = true;
   group.add(pedestal);
 
   // --- Rotating antenna assembly ---
@@ -87,7 +88,7 @@ export function buildRadarSiteModel(settings: GraphicsSettings): RadarSiteModelR
   const dish = new THREE.Mesh(dishGeo, dishMat);
   // Tilt the dish up to a realistic search elevation and face it outward.
   dish.rotation.x = -Math.PI / 2 + THREE.MathUtils.degToRad(28);
-  dish.castShadow = settings.shadowsEnabled;
+  dish.castShadow = true;
   dishArm.add(dish);
 
   // Feed horn on a tripod at the dish focus.
@@ -123,7 +124,7 @@ export function buildRadarSiteModel(settings: GraphicsSettings): RadarSiteModelR
   disposables.push(mastGeo);
   const mast = new THREE.Mesh(mastGeo, metalMat);
   mast.position.set(-9, 8, 5);
-  mast.castShadow = settings.shadowsEnabled;
+  mast.castShadow = true;
   group.add(mast);
   const sparGeo = new THREE.BoxGeometry(3.2, 0.12, 0.12);
   disposables.push(sparGeo);
@@ -148,7 +149,7 @@ export function buildRadarSiteModel(settings: GraphicsSettings): RadarSiteModelR
     disposables.push(geo);
     const building = new THREE.Mesh(geo, concreteMat);
     building.position.set(x, 1.4 + h / 2, z);
-    building.castShadow = settings.shadowsEnabled;
+    building.castShadow = true;
     group.add(building);
 
     const roofGeo = new THREE.BoxGeometry(w + 0.4, 0.3, d + 0.4);
@@ -211,6 +212,9 @@ export function buildRadarSiteModel(settings: GraphicsSettings): RadarSiteModelR
     group.add(p);
     damagePoints.push(p);
   }
+
+  hideFromReflection(group);
+  disposables.push(...mergeStaticMeshes(group, [dishArm, wreckage]));
 
   return {
     group,

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DETAIL_LAYER } from '../rendering/RenderLayers';
 
 const SPEED = 780;
 const MAX_RANGE = 950;
@@ -45,6 +46,7 @@ export class Projectile {
     this.velocity = dir.clone().multiplyScalar(SPEED);
     this.owner = owner;
     this.mesh = new THREE.Mesh(tracerGeo, tracerMaterial);
+    this.mesh.layers.set(DETAIL_LAYER);
     this.mesh.position.copy(this.position);
     this.mesh.quaternion.setFromUnitVectors(FORWARD, dir);
     this.mesh.scale.setScalar(bright ? 1 : 0.17);

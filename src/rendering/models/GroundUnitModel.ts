@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GraphicsSettings } from '../GraphicsPresets';
+import { hideFromReflection } from '../RenderLayers';
 
 export type GroundUnitKind = 'tank' | 'flak';
 
@@ -121,5 +122,6 @@ export function buildGroundUnitModel(kind: GroundUnitKind, settings: GraphicsSet
   smokePoint.position.y = 1.6;
   group.add(smokePoint);
 
+  hideFromReflection(group);
   return { group, turret, barrel, intact, wreckage, smokePoint };
 }

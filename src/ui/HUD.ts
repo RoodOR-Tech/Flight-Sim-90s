@@ -112,11 +112,14 @@ export class HUD {
     const cy = h / 2;
 
     // A real 3D cockpit is drawn in the scene for cockpit view, so the HUD no longer paints its
-    // own frame. Instead the data columns get a soft dark scrim, and every glyph gets a drop
-    // shadow, so the green stays legible against bright water, sunlit haze or pale terrain.
+    // own frame. Instead the data columns get a soft dark scrim, and every glyph gets a hard
+    // drop shadow (a blurred one costs far more to draw), so the green stays legible against bright water, sunlit haze or pale terrain.
     this.drawContrastScrims(w, h);
     ctx.shadowColor = 'rgba(0, 12, 4, 0.95)';
-    ctx.shadowBlur = 4;
+    // Shadow offsets ignore the canvas transform, so scale them to device pixels here.
+    const shadowOffset = this.canvas.width / w;
+    ctx.shadowOffsetX = shadowOffset;
+    ctx.shadowOffsetY = shadowOffset;
     ctx.lineJoin = 'round';
 
     this.drawHorizon(cx, cy, data.pitchDeg, data.rollDeg);
@@ -287,7 +290,7 @@ export class HUD {
     const ctx = this.ctx;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(cx - 160, y - 14, 320, 28);
+    ctx.rect(cx - 160, y - 26, 320, 40); // tall enough for the labels above the ticks
     ctx.clip();
     const pxPerDeg = 4;
     for (let d = -45; d <= 45; d += 5) {

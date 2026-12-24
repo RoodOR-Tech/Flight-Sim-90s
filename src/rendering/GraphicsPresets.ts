@@ -48,7 +48,8 @@ export const PRESETS: Record<Exclude<GraphicsQuality, 'auto'>, GraphicsSettings>
     cloudCount: 16,
     particleScale: 0.85,
     postProcessing: true,
-    bloom: true,
+    // Bloom is the costliest effect in the chain, so it is reserved for High.
+    bloom: false,
     antialiasPass: true,
     vignette: true,
     terrainSegments: 160,

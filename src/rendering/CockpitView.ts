@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hideFromReflection } from './RenderLayers';
 import { getSoftParticleTexture } from './ProceduralTextures';
 
 /**
@@ -118,6 +119,8 @@ export class CockpitView {
     this.disposables.push(dmgMat);
     this.damageOverlay = quad(HALF_W * 2.2, HALF_H * 2.2, 0, 0, dmgMat, Z + 0.004);
     this.group.add(this.damageOverlay);
+
+    hideFromReflection(this.group);
 
     // Track plane geometries for disposal, and keep the cockpit out of shadow/culling passes.
     this.group.traverse((o) => {

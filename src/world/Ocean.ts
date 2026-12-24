@@ -22,36 +22,75 @@ import {
 export class Ocean {
   mesh: THREE.Mesh;
   private water: Water | null = null;
+  /**
+   * Reflective surfaces by reflection resolution. They are kept for reuse because Water gives no way
+   * to free its reflection target, and there are only as many as there are presets.
+   */
+  private waters = new Map<number, Water>();
+  private fallback: THREE.Mesh | null = null;
   private fallbackMaterial: THREE.MeshStandardMaterial | null = null;
   private normalTexture: THREE.DataTexture;
   private elapsed = 0;
 
-  constructor(private scene: THREE.Scene, settings: GraphicsSettings, sunDirection: THREE.Vector3) {
+  /** @param onReflect called with true just before the reflection is drawn, and false just after. */
+  constructor(
+    private scene: THREE.Scene,
+    settings: GraphicsSettings,
+    private sunDirection: THREE.Vector3,
+    private onReflect: (reflecting: boolean) => void = () => {},
+  ) {
     this.normalTexture = getWaterNormalTexture(256);
-
-    if (settings.reflectiveWater) {
-      const geometry = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, 1, 1);
-      this.water = new Water(geometry, {
-        textureWidth: settings.waterReflectionResolution,
-        textureHeight: settings.waterReflectionResolution,
-        waterNormals: this.normalTexture,
-        sunDirection: sunDirection.clone(),
-        sunColor: 0xfff0d8,
-        waterColor: OCEAN_COLOR,
-        distortionScale: OCEAN_WAVE_SCALE,
-        fog: scene.fog !== null && scene.fog !== undefined,
-      });
-      this.water.rotation.x = -Math.PI / 2;
-      this.mesh = this.water as unknown as THREE.Mesh;
-    } else {
-      this.mesh = this.buildFallback();
-    }
-
-    this.mesh.position.y = 0;
-    this.mesh.receiveShadow = false;
-    // Render the ocean before transparent effects so splashes composite correctly.
-    this.mesh.renderOrder = -10;
+    this.mesh = this.selectSurface(settings);
     scene.add(this.mesh);
+  }
+
+  /** Swaps between the reflective and the cheap surface to match the preset. */
+  applyQuality(settings: GraphicsSettings) {
+    const next = this.selectSurface(settings);
+    if (next === this.mesh) return;
+    next.position.copy(this.mesh.position);
+    this.scene.remove(this.mesh);
+    this.scene.add(next);
+    this.mesh = next;
+  }
+
+  private selectSurface(settings: GraphicsSettings): THREE.Mesh {
+    let mesh: THREE.Mesh;
+    if (settings.reflectiveWater) {
+      const resolution = settings.waterReflectionResolution;
+      this.water = this.waters.get(resolution) ?? this.buildWater(resolution);
+      this.waters.set(resolution, this.water);
+      mesh = this.water as unknown as THREE.Mesh;
+    } else {
+      this.water = null;
+      mesh = this.fallback ??= this.buildFallback();
+    }
+    mesh.receiveShadow = false;
+    // Render the ocean before transparent effects so splashes composite correctly.
+    mesh.renderOrder = -10;
+    return mesh;
+  }
+
+  private buildWater(resolution: number): Water {
+    const water = new Water(new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, 1, 1), {
+      textureWidth: resolution,
+      textureHeight: resolution,
+      waterNormals: this.normalTexture,
+      sunDirection: this.sunDirection.clone(),
+      sunColor: 0xfff0d8,
+      waterColor: OCEAN_COLOR,
+      distortionScale: OCEAN_WAVE_SCALE,
+      fog: this.scene.fog !== null && this.scene.fog !== undefined,
+    });
+    water.rotation.x = -Math.PI / 2;
+
+    const drawReflection = water.onBeforeRender;
+    water.onBeforeRender = (...args) => {
+      this.onReflect(true);
+      drawReflection.apply(water, args);
+      this.onReflect(false);
+    };
+    return water;
   }
 
   private buildFallback(): THREE.Mesh {
@@ -111,10 +150,11 @@ export class Ocean {
 
   dispose() {
     this.scene.remove(this.mesh);
-    this.mesh.geometry?.dispose();
-    if (this.water) {
-      (this.water.material as THREE.Material).dispose();
+    for (const water of this.waters.values()) {
+      water.geometry.dispose();
+      (water.material as THREE.Material).dispose();
     }
+    this.fallback?.geometry.dispose();
     this.fallbackMaterial?.dispose();
   }
 }

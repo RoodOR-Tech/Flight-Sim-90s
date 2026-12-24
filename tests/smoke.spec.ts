@@ -164,9 +164,16 @@ test.describe('Operation Broken Beacon smoke test', () => {
 
     const quality = page.locator('#set-quality');
     await expect(quality).toBeVisible();
-    // Switching to Low must not throw.
+    // A preset must take effect straight away, in both directions.
+    await quality.selectOption('high');
+    await expect.poll(async () => (await readSceneState(page)).postProcessing, { timeout: 20000 }).toBe(true);
+    const high = await readSceneState(page);
+    expect(high.reflectiveWater).toBe(true);
     await quality.selectOption('low');
-    await page.waitForTimeout(400);
+    await expect.poll(async () => (await readSceneState(page)).drawCalls, { timeout: 20000 }).toBeLessThan(high.drawCalls);
+    const low = await readSceneState(page);
+    expect(low.reflectiveWater).toBe(false);
+    expect(low.postProcessing).toBe(false);
     await expect(page.locator('#set-perf')).toBeVisible();
     await page.click('#set-close-btn');
   });

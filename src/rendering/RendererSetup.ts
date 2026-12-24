@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DETAIL_LAYER } from './RenderLayers';
 import { GraphicsSettings } from './GraphicsPresets';
 import {
   CAMERA_BASE_FOV,
@@ -24,27 +25,40 @@ export function createRenderer(canvas: HTMLCanvasElement, settings: GraphicsSett
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = TONE_MAPPING_EXPOSURE;
 
+  // Each frame is several render calls (reflection, shadows, postprocessing). The game resets the
+  // counters itself so they cover the whole frame rather than only the last pass.
+  renderer.info.autoReset = false;
+
+  renderer.setPixelRatio(basePixelRatio(settings));
   applyRendererQuality(renderer, settings);
   renderer.setSize(window.innerWidth, window.innerHeight);
   return renderer;
 }
 
-/** Re-applies the quality-dependent renderer state. Safe to call when the preset changes. */
+/** Full-quality pixel ratio for a preset on this display, before adaptive scaling. */
+export function basePixelRatio(settings: GraphicsSettings): number {
+  return Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO, settings.maxPixelRatio);
+}
+
+/**
+ * Re-applies the quality-dependent renderer state. Safe to call when the preset changes.
+ * Pixel ratio is deliberately not touched: after start-up `AdaptiveQuality` owns it.
+ */
 export function applyRendererQuality(renderer: THREE.WebGLRenderer, settings: GraphicsSettings) {
-  const dpr = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO, settings.maxPixelRatio);
-  renderer.setPixelRatio(dpr);
   renderer.shadowMap.enabled = settings.shadowsEnabled;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = settings.shadowsEnabled;
 }
 
 export function createCamera(): THREE.PerspectiveCamera {
-  return new THREE.PerspectiveCamera(
+  const camera = new THREE.PerspectiveCamera(
     CAMERA_BASE_FOV,
     window.innerWidth / window.innerHeight,
     CAMERA_NEAR,
     CAMERA_FAR,
   );
+  camera.layers.enable(DETAIL_LAYER);
+  return camera;
 }
 
 export function createScene(): THREE.Scene {

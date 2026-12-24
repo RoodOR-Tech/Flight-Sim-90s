@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { Targetable } from '../game/Types';
 import { buildRadarSiteModel, RadarSiteModelResult } from '../rendering/models/RadarSiteModel';
-import { GraphicsSettings } from '../rendering/GraphicsPresets';
 
 const MAX_HEALTH = 140;
 
@@ -31,8 +30,8 @@ export class GroundTarget implements Targetable {
   private smokeTimer = 0;
   private collisionCenter = new THREE.Vector3();
 
-  constructor(scene: THREE.Scene, position: THREE.Vector3, settings: GraphicsSettings) {
-    this.model = buildRadarSiteModel(settings);
+  constructor(scene: THREE.Scene, position: THREE.Vector3) {
+    this.model = buildRadarSiteModel();
     this.root.name = 'radar-site-root';
     this.root.add(this.model.group);
     this.root.position.copy(position);
